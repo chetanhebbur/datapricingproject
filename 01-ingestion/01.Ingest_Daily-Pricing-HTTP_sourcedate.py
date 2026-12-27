@@ -1,4 +1,9 @@
 # Databricks notebook source
+import pandas as pd
+from datetime import datetime
+
+# COMMAND ----------
+
 config = {
     "source_base_url": "https://retailpricing.blob.core.windows.net/",
     "source_folder": "daily-pricing",
@@ -14,7 +19,49 @@ config = {
 
 # COMMAND ----------
 
-from datetime import datetime
+dbutils.widgets.text("prm_processName", "dailypricingSourceingest")
+
+processName = dbutils.widgets.get("prm_processName")
+
+processName = processName.strip()
+if not processName:
+    raise ValueError("prm_processName is required")
+
+
+# COMMAND ----------
+
+def get_next_process_date(processName):
+
+    df = spark.sql("""
+        SELECT COALESCE(
+            DATE_ADD(MAX(PROCESS_FILE_TABLE_DATE), 1),
+            DATE '2023-01-01'
+        ) AS next_source_file_date
+        FROM pricing_analytics.processrunlogs.DELTALAKEHOUSE_PROCRSS_RUNS
+        WHERE PROCESS_NAME = :process_name
+        AND UPPER(PROCESS_STATUS) = 'COMPLETED'
+    """, args={"process_name": processName})
+
+    return df.first()["next_source_file_date"].isoformat()
+
+# COMMAND ----------
+
+def log_process(processName, process_date, processstatus):
+
+    processinsertsql = """
+    INSERT INTO pricing_analytics.processrunlogs.DELTALAKEHOUSE_PROCRSS_RUNS
+    VALUES (:name, CAST(:date AS DATE), :status)
+    """
+
+    spark.sql(processinsertsql, args={
+        "name": processName,
+        "date": process_date,
+        "status": processstatus
+    })
+
+    print(f"Audit log inserted: {processstatus}")
+
+# COMMAND ----------
 
 def get_filename(config, process_date):
 
@@ -34,8 +81,6 @@ def get_source_path(config, process_date):
     return f"{base_url}/{folder}/{filename}"
 
 # COMMAND ----------
-
-import pandas as pd
 
 def read_source(source_url):
     pandas_df = pd.read_csv(source_url)
@@ -90,11 +135,20 @@ def run_ingestion(config, process_date):
 
 # COMMAND ----------
 
-dbutils.widgets.text("process_date", "2023-01-01")
+process_date = get_next_process_date(processName)
 
-process_date = dbutils.widgets.get("process_date")
+print(f"Processing date: {process_date}")
 
-sink_path = run_ingestion(config, process_date)
+try:
+    sink_path = run_ingestion(config, process_date)
+
+except Exception as e:
+    log_process(processName, process_date, "Failed")
+    print(f"Ingestion failed: {e}")
+    raise
+
+else:
+    log_process(processName, process_date, "Completed")
 
 # COMMAND ----------
 
