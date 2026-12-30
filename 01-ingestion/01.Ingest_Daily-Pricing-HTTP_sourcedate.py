@@ -152,4 +152,21 @@ else:
 
 # COMMAND ----------
 
-display(dbutils.fs.ls(sink_path))
+# MAGIC %sql
+# MAGIC SELECT *
+# MAGIC FROM pricing_analytics.processrunlogs.DELTALAKEHOUSE_PROCRSS_RUNS
+# MAGIC ORDER BY PROCESS_FILE_TABLE_DATE DESC
+
+# COMMAND ----------
+
+source_url = get_source_path(config, "2023-01-01")
+
+pandas_df = read_source(source_url)
+
+spark_df = convert_to_spark(pandas_df)
+
+spark_df.printSchema()
+
+# COMMAND ----------
+
+
